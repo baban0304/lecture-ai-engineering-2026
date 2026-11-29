@@ -88,15 +88,25 @@ def get_lecture_summary(lecture: int) -> str:
     return path.read_text(encoding="utf-8")
 
 def make_quiz(lecture: int) -> str:
-    """指定した回の用語から1つを選び、確認問題と答えを返す。
+    """指定した回の用語から1つを選び、確認問題（クイズ）と答えを返す。
 
-    「第2回の確認問題を出して」のように、復習用の問題を求められたときに使う。
+    「第2回の確認問題を出して」「第3回のクイズを作って」のように、
+    復習用の問題を求められたときに使う。
+    その回が存在するかどうかは自分で判断せず、必ずこのツールを呼んで確かめる。
+    存在しない回のときは、クイズを作れる回の一覧を返す。
     lecture には回の番号（1始まりの整数）を入れる。
     """
     # 1. load_glossary() から lecture が一致する用語を集める
     terms = [e for e in load_glossary() if e["lecture"] == lecture]
     if not terms:
-        return f"第{lecture}回の用語は用語集にありません。別の回を指定してください。"
+        available = sorted(
+            {e["lecture"] for e in load_glossary() if isinstance(e["lecture"], int)}
+        )
+        return (
+            f"第{lecture}回の用語は用語集にありません。"
+            f"クイズを作れる回: {', '.join(f'第{n}回' for n in available)}。"
+            "この中から回を指定してください。"
+        )
 
     # 2. 1つ選ぶ
     entry = random.choice(terms)
