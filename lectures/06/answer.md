@@ -56,6 +56,34 @@
   - 説明文には2つの内容を同時に足したので、どちらが効いたのかは確かめていない。
   - 作れる回の一覧を返すようにしたことで、第5回が用語集にないことに気づけた。
   ---
+## 宿題（発展）Claude Code
+### 取り組んだレベル
+発展
+
+### やったこと
+- 対象：Claude Code（VS Code 上で使用）
+- 調べた日付：2026-11-29
+- 参照した公式ドキュメント：
+  - https://code.claude.com/docs/ja/mcp
+  - https://code.claude.com/docs/ja/mcp-quickstart
+- 演習の app/mcp_servers.json と、4 つの観点で比べた
+
+### 結果
+| 観点 | 演習（app/mcp_servers.json） | Claude Code |
+|---|---|---|
+| 設定を書く場所 | app/mcp_servers.json を手で編集 | `claude mcp add` コマンド、またはプロジェクトルートの `.mcp.json` / ホームの `~/.claude.json` |
+| コマンドで起動 | `"command": "uv"` と `"args": [...]` | `claude mcp add <name> -- <command> [args...]`。JSON では `command` / `args` / `env` |
+| URL で接続 | `"url": "https://…"` | `claude mcp add --transport http <name> <url>`。JSON では `"type": "http"` と `"url"` の両方が必要 |
+| 有効になる範囲 | そのファイルを読む app/mcp_agent.py だけ | local（既定・そのプロジェクトだけ・自分だけ）／project（そのプロジェクト・チームと共有）／user（すべてのプロジェクト） |
+
+### 気づき・疑問
+- `mcpServers` の下に `command` と `args` を書く形は、演習と Claude Code で共通だった
+- 演習は「url があれば外部に接続」と判断するが、Claude Code は `type` がないとコマンド起動として読むため、url だけではエラーになる
+- 演習にはない「範囲（スコープ）」の考え方があり、同じ設定でも保存先で効く範囲が変わる
+- `.mcp.json` は Git で共有する前提のため、使う前に承認を求められる。他人が書いた設定でコマンドが起動する点への対策と理解した
+- 疑問：演習の glossary / fetch の設定は、そのまま `.mcp.json` に写して動くのか（未検証）  
+
+ ---
 ## 宿題
 
 <!-- 基礎・実装・発展のどれか1つに取り組めば完了です。 -->
