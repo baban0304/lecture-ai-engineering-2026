@@ -163,6 +163,57 @@ Lambda のログ（`aws logs tail`、2026-12-02）で、1 つの会話として 
 
 - 入力トークンが会話のたびに積み上がるのを数字で見て驚いた
 ---
+### 実装
+
+- 変更したところと理由：
+  - 変更したところ：`simplechat/lambda/index.py` の 195 行目、`"maxTokens": 512` を `"maxTokens": 100` に変えた（変更は 1 行だけ。`git diff` で確認）
+  - 理由：回答の長さの上限がどう効くか見たかった
+
+- plan の差分（最後の行と、変わるリソース）：
+  - 最後の行：`Plan: 0 to add, 1 to change, 0 to destroy.`
+  - 変わるリソース：`aws_lambda_function.chat` の 1 つだけ（`updated in-place`）
+
+  ```
+  # aws_lambda_function.chat will be updated in-place
+  ~ resource "aws_lambda_function" "chat" {
+        id                             = "simplechat-chat"
+      ~ last_modified                  = "2026-12-02T05:29:13.023+0000" -> (known after apply)
+      ~ source_code_hash               = "97za2F2JQ5p2DkQFhVZZKgsRebHPG5rElraaqnXIPoM=" -> "7uaiFiAydQlVmxDSWCRaOZ6fUOMpjQ31cub5opyk1gw="
+        tags                           = {}
+    }
+  ```
+
+  - `.tf` ファイルは変えていないが、`index.py` の中身が変わったので `source_code_hash` が変わった。削除や置き換えは出なかった
+
+- 変更の前後の結果（同じ質問での違い）：
+  - 質問：「（送った質問文をここに書く）」。毎回「会話をクリア」を押してから送った
+
+  | 項目 | 変更前（512） | 変更後（100） |
+  |---|---|---|
+  | inputTokens | 15 | 15 |
+  | outputTokens | 498 | 100 |
+  | 回答の終わり方 | 5 つすべてを説明し、まとめの一文で終わった | 1 つ目のメリットの説明の途中（「そして物理」）で切れた |
+
+  - 変更による違い：回答の長さ。変更後は `outputTokens` が上限と同じ 100 で、上限に達して打ち切られたと読める
+  - 変更とは関係がないと考えられる違い：書き出しの文と、メリットの順番（変更前の 1 つ目は「柔軟性と拡張性」、変更後は「コスト効率」）。同じ質問でも回答は毎回変わるので、文章ではなく長さとトークン数で比べた
+
+- 戻し方と、戻した結果：
+  - 戻し方：`git restore ../lambda/index.py` でファイルを戻し、`git diff` で変更が残っていないことを確かめた。そのあと変更のときと同じく `terraform plan -out=day7.tfplan`、`terraform apply day7.tfplan` を実行した
+  - plan の結果：`Plan: 0 to add, 1 to change, 0 to destroy.`。`source_code_hash` は `7uai…` から最初の値 `97za…` に戻った
+  - 戻した結果：同じ質問で `inputTokens` 15、`outputTokens` 512。100 を超えたので、上限が 100 ではなくなったことを確かめた。回答は（画面でどこまで出たかをここに書く）
+  - 最後に `terraform plan` を実行し、`No changes.` を確かめた
+
+#### AI ツールを使った箇所と、自分で確かめた範囲
+
+- AI（Claude）を使った箇所：変更する場所の候補の整理、手順の説明、plan とログの読み方の説明、この記録の文章の下書き
+- 自分で確かめた範囲：`index.py` の書き換え、コマンドの実行（`git diff`、`terraform plan`、`terraform apply`、`git restore`、`aws logs tail`）、アプリでの質問の送信と回答の確認
+
+#### 気づき・疑問
+
+- トークンの上限を100にしたら、そこでぶった切るんじゃなく出力を上限に合うように調整するにはどうするのかなと思った。
+---
+
+
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
