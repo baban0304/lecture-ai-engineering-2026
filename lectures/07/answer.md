@@ -216,7 +216,57 @@ Lambda のログ（`aws logs tail`、2026-12-02）で、1 つの会話として 
 - 気づき：元の設定の 512 でも、回答が途中で切れることがあった。上限に当たったかどうかは、`outputTokens` が上限と同じ値かどうかで見分けられる
 - 気づき：変えたのは `index.py` の 1 行だけでも、公開版に反映するには `terraform plan` と `apply` が必要だった。戻すときも同じ経路だった
 ---
+### 発展1 の記録
 
+- 接続先と、使ったモデル：
+  - 接続先：Gemini API（Google、無料枠）
+  - モデル：gemini-3.5-flash-lite（Terraform の変数 model_id で Lambda の環境変数 MODEL_ID に渡した）
+
+- API の仕様（認証・リクエストとレスポンスの形）：
+  - 呼び出し先：POST https://generativelanguage.googleapis.com/v1beta/models/<モデル>:generateContent
+  - 認証：ヘッダー x-goog-api-key に API キーを付ける（Bedrock は Lambda の実行ロールで認証していた）
+  - リクエスト：contents に会話の履歴を入れる。役割は user と model（Bedrock は user と assistant）。本文は parts の中の text。生成の設定は generationConfig（maxOutputTokens・temperature・topP）
+  - レスポンス：回答は candidates[0].content.parts[0].text、止まった理由は finishReason、トークン数は usageMetadata
+  - 先に Codespaces から curl で 1 リクエストを送り、HTTP 200 と上の形を確かめてから index.py を書き換えた
+
+- API キーの渡し方：
+  - AWS CLI で Secrets Manager に保存した（名前：simplechat/gemini-api-key）。Terraform を通さないので、キーの値は state に入らない
+  - lambda.tf に 3 つ追加した：シークレットを名前から探す data、このシークレットだけを対象にした secretsmanager:GetSecretValue の権限、Lambda の環境変数（シークレットの ARN）
+  - index.py では get_secret_value で読み出し、グローバル変数に入れて毎回は読まないようにした。キーはコード・Git・ログに書いていない
+
+- 観測した失敗と、その原因・修正の根拠：
+  1. lambda.tf の閉じ括弧が足りなかった（plan の前）
+     - 症状：エディタの「問題」に Unclosed configuration block（92 行目）
+     - 原因：aws_lambda_function.chat に環境変数を足すとき、閉じ括弧を 1 つ消していた
+     - 修正：ブロックを書き直し、terraform validate で確かめてから plan した
+  2. 画面に「Request failed with status code 500」（2026-12-04 16:36 ごろ）
+     - ログ：Using model: gemini-3.5-flash-lite の直後に
+       Error: An error occurred (ValidationException) when calling the InvokeModel operation: The provided model identifier is invalid.
+     - 原因：model_id だけ Gemini の名前に変え、index.py は Bedrock を呼ぶままデプロイしていた。Bedrock に Gemini のモデル名を渡していた
+     - 根拠：ログの操作名が InvokeModel（Bedrock の操作）。grep で index.py に invoke_gemini が無く、invoke_bedrock( の呼び出しが残っていた
+     - 修正：index.py を書き換えて再デプロイ（plan は aws_lambda_function.chat の更新のみ）。同じ質問で回答が返った
+     - 切り分け：ログインし直しても変わらなかった。500 は認証を通って Lambda の中で失敗したことを示していた
+
+- 動作の結果（Lambda のログなど）：
+  - 質問「クラウドのメリットを5つ、理由つきで説明して」に回答が返った
+  - ログ：Using model: gemini-3.5-flash-lite／modelVersion: gemini-3.5-flash-lite
+  - finishReason: MAX_TOKENS、promptTokenCount: 13、candidatesTokenCount: 508（上限 maxOutputTokens は 512）
+  - 画面では 5 項目そろって見えたが、ログでは上限で打ち切られていた。画面だけでは気づけなかった
+  - 実装の記録との比較（同じ質問・上限 512）：Nova Lite は入力 15・出力 498（書き終えた）と 512（打ち切り）、Gemini は入力 13・出力 508（MAX_TOKENS で打ち切り）
+  - 同じ質問でも入力トークン数がモデルで違った。上限の数字が同じでも書ける量は同じとは限らないと考えられるので、接続先を変えたら切れ方を確かめ直す
+
+- AI を利用した箇所と、自分で確認した範囲：
+  - index.py と lambda.tf の変更コードは AI（Claude）が作成した
+  - 自分で確認したこと：curl の結果、git diff の差分、plan の内容、画面の回答、Lambda のログ
+
+- 元に戻した結果（発展2 に進む場合。plan の最後の行と、ログの `Using model:`）：
+  - 戻し方：`git restore ../lambda/index.py lambda.tf` でコードを戻し、`terraform.tfvars` の model_id を手で `us.amazon.nova-lite-v1:0` に書き直した（terraform.tfvars は Git に入っていないため）
+  - plan の最後の行：`Plan: 0 to add, 1 to change, 1 to destroy.`
+  - 削除されたのは発展1で足した権限 `aws_iam_role_policy.chat_lambda_gemini_secret` だけ。更新は `aws_lambda_function.chat` で、環境変数 GEMINI_SECRET_ARN が消え、MODEL_ID が戻った。`source_code_hash` は実装の記録にある最初の値 `97za…` に戻った
+  - 適用後、画面から同じ質問を送って回答が返った。ログ：`Using model: us.amazon.nova-lite-v1:0`（2026-12-04 08:04 UTC）
+  - Secrets Manager のシークレット（simplechat/gemini-api-key）は残っている。AWS を使い終えるときの片付けで削除する
+  
+---
 
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
