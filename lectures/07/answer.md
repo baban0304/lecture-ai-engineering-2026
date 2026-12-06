@@ -247,6 +247,27 @@ Lambda のログ（`aws logs tail`、2026-12-02）で、1 つの会話として 
      - 修正：index.py を書き換えて再デプロイ（plan は aws_lambda_function.chat の更新のみ）。同じ質問で回答が返った
      - 切り分け：ログインし直しても変わらなかった。500 は認証を通って Lambda の中で失敗したことを示していた
 
+  3. API の仕様を確かめるため、Codespaces から curl で 1 か所ずつ変えて失敗を観測した（2026-12-06）
+     - 基準：同じ URL・キー・本文で HTTP 200。回答は candidates[0].content.parts[0].text、finishReason: STOP、入力 4・出力 8 トークン
+     - 結果：
+
+       | 変えた 1 点 | HTTP | 決め手 | 止まった場所 |
+       |---|---|---|---|
+       | API キーを偽物にした | 400 | status: INVALID_ARGUMENT／reason: API_KEY_INVALID | API（認証） |
+       | モデル名を存在しない名前にした | 404 | status: NOT_FOUND／models/… is not found for API version v1beta | API（接続先） |
+       | 本文の項目名 contents を content にした | 400 | status: INVALID_ARGUMENT／Unknown name "content": Cannot find field. | API（入力） |
+       | 待ち時間を 0.2 秒にした（--max-time 0.2） | 000 | curl の終了コード 28／Operation timed out … with 0 bytes received | 手元（返事の前に打ち切り） |
+       | Codespaces の再起動後、変数を入れ直さずに実行した | 番号なし | curl: option : blank argument where content is expected | 手元（送信の前） |
+
+     - わかったこと：
+       - キーの誤りは 401・403 ではなく 400 で返った。本文の形の誤りも 400 で、status も同じ INVALID_ARGUMENT だった。番号と status だけでは区別できず、message と details の reason まで読んで切り分けた
+       - モデル名は URL の一部なので、誤ると 400 ではなく 404 になった
+       - エラーは error.code／message／status の形で返る。成功時の candidates とは形が違うので、アプリ側は両方の形を扱う必要がある
+       - タイムアウトは API のエラーではなく、呼ぶ側の待ち時間で起きた。HTTP の番号も JSON も返らない。同じ内容の基準は成功しているので、原因は待ち時間の設定と判断した
+       - Codespaces を再起動すると、ターミナルで設定した変数（URL・モデル名・本文）は消えた。ファイルと Git の状態は残っていた
+     - 試していないこと：429（利用の上限）はわざと起こしていない。公式ドキュメントでは RESOURCE_EXHAUSTED で返り、待ち時間を延ばしながらの再試行が勧められている
+     - 考えたこと：Lambda のタイムアウトが LLM の応答時間より短いと、4 番目と同じ打ち切りが起きると考えられる（未検証）  
+     
 - 動作の結果（Lambda のログなど）：
   - 質問「クラウドのメリットを5つ、理由つきで説明して」に回答が返った
   - ログ：Using model: gemini-3.5-flash-lite／modelVersion: gemini-3.5-flash-lite
