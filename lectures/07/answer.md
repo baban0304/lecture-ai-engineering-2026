@@ -438,6 +438,14 @@ Lambda のログ（`aws logs tail`、2026-12-02）で、1 つの会話として 
     - AI は出力を絞って表示するので、報告だけでは中身が分からない。承認のたびに terraform show、get-alias、ログの集計を自分で実行して確かめた
     - （感じたことを1〜2行）
 ---
+- 片付けの状況：済（2026-12-07）
+- `terraform destroy` の最後の行：`Destroy complete! Resources: 37 destroyed.`
+  - 37 は、演習で作った 36 に、発展2-1 で加えたエイリアス live の 1 を足した数
+  - 発展1 で作った Secrets Manager のシークレット（simplechat/gemini-api-key）も、`aws secretsmanager delete-secret` で削除した
+  - マネジメントコンソール（us-east-1）で S3・CloudFront・Lambda・API Gateway・Cognito・CloudWatch Logs・Secrets Manager を開き、何も残っていないことを確認した
+- state 用のバケットの削除：`バケット simplechat-tfstate-<ACCOUNT_ID>-us-east-1 を削除しました。`
+---
+
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
 - どこまで進んだか：基礎 / 実装 / 発展1 / 発展2
@@ -490,4 +498,5 @@ Lambda のログ（`aws logs tail`、2026-12-02）で、1 つの会話として 
 
 - 片付けの状況：済 / 後で行う（予定の時期：　　）
 - `terraform destroy` の最後の行：
-- state 用のバケットの削除（`delete-state-bucket.sh` の最後の行。バケット名に含まれるアカウント ID は伏せます）：
+- state 用のバケットの削除（`
+.sh` の最後の行。バケット名に含まれるアカウント ID は伏せます）：
