@@ -370,7 +370,73 @@ Lambda のログ（`aws logs tail`、2026-12-02）で、1 つの会話として 
 - AI の利用：手順の解説、ログの集計（応答時間の平均など）、この記録の下書きに Claude を使った。コマンドの実行、plan の件数と差分の確認、画面での動作確認は自分で行った
 ---
 ### 発展２－２の記録
+- 2-2 使った AI と、指示（貼り付け）：
+  - 使った AI：GitHub Copilot（VS Code のチャット、Copilot Fusion Standard、Manual permissions）
+  - 指示：
 
+    ```text
+    simplechat の Lambda を、エイリアス live の重み付けで Blue/Green に切り替える作業を手伝ってください。
+    作業するディレクトリは simplechat/terraform です。手順は lectures/07/problem.md の「2-1」の手順3〜5と同じです。
+    手順1（エイリアス経由の構成）は済んでいるので、行いません。
+
+    いまの状態：
+    - エイリアス live はバージョン 2 に 100%（Blue はバージョン 2。problem.md の「1」は「2」に読み替える）
+    - terraform.tfvars は model_id = "us.amazon.nova-lite-v1:0"、stable_version = "2"、canary_weight = 0
+    - AWS のコマンドと terraform は、環境変数 AWS_PROFILE=lecture-practical-ai-engineering を設定して実行する
+
+    Green の変更：terraform.tfvars の model_id を "us.amazon.nova-micro-v1:0" に書き換える（変更はこの1か所だけ）
+    カナリアの設定：stable_version = "2"、canary_weight = 0.1
+
+    確認に使う質問：「クラウドのメリットを5つ、理由つきで説明して」（エイリアス live を 30 回呼ぶ）
+
+    判断の基準：
+    - エラーが 0 件
+    - 回答が質問に沿っている（メリットが5つあり、それぞれに理由がある）。Green の回答の本文を確かめる
+    - 回答が途中で切れない（ログの stopReason が max_tokens でない）
+    - 応答時間が Blue の 2 倍を超えない（コールドスタートの行は除いて比べる）
+    - Green の呼び出しが 3 件未満のときは、もう 30 回呼んでから判断する
+
+    次のルールを必ず守ってください。
+    - 次の 3 か所では作業を止めて報告し、私が「承認」と書くまで先に進まない
+      1. Green を出す terraform apply の前（実行先が想定どおりか、plan の件数、変わるリソース、削除・置き換えの有無を報告する）
+      2. カナリアの確認のあと（バージョンごとの回数・エラー・応答時間・stopReason を表にし、Green の回答の例を示し、切り替えか切り戻しかを理由とともに提案する）
+      3. 切り替え（または切り戻し）の terraform apply の前
+    - terraform apply には、私が承認した plan のファイルだけを渡す。-auto-approve は使わない
+    - terraform destroy、terraform state のコマンド、force-unlock、AWS の設定の変更はしない
+    - 変更してよいファイルは terraform.tfvars だけ
+    - アカウント ID・メールアドレス・トークンを報告に書かない。aws sts get-caller-identity の出力はそのまま表示しない
+    - 分からないこと、想定と違うことがあれば、推測で進めずに止めて質問する
+    ```
+
+- 2-2 ① デプロイの報告と、自分の判断：
+  - AI の報告：実行先は allowed_account_ids と一致。plan は 0 to add, 2 to change, 0 to destroy。変わるのは aws_lambda_function.chat（MODEL_ID を nova-micro に変更し、新しいバージョンを発行）と aws_lambda_alias.live（バージョン 2 のまま、新しいバージョンへ 10% の重み付け）。削除・置き換えなし
+  - 自分で確かめたこと：terraform show の出力で、対象が2リソースで in-place、MODEL_ID が nova-lite → nova-micro、routing_config の追加、Plan の件数を確認。terraform.tfvars の model_id・stable_version・canary_weight も確認
+  - 判断：承認
+
+- 2-2 ② カナリアの状況の報告と、自分の判断：
+  - AI の報告：30 回中 Blue（v2）25 回、Green（v3）5 回。エラーはどちらも 0 件。応答時間の平均（コールドスタート除く）は Blue 約 3.5 秒、Green 約 2.0 秒。stopReason は全件 end_turn。Green の5件すべてにメリット5つと理由あり。提案は「切り替え」
+  - 自分で確かめたこと：get-alias で主なバージョンが 2、振り分けが {"3": 0.1}。ログの集計で [2] が 25 件、[3] が 5 件、すべて end_turn。バージョン 3 を直接1回呼び、回答にメリット5つと理由があり、最後まで出力されていることを読んで確認
+  - 自分で確かめていないこと：AI が呼んだ Green 5件の本文そのもの（AI は本文をファイルに残していなかった）と、応答時間の数値
+  - 判断：切り替え（承認）。基準をすべて満たし、回答の中身も自分で読んで問題がなかったため
+
+- 2-2 ③ 切り替えの報告と、自分の判断：
+  - AI の報告：plan は 0 to add, 1 to change, 0 to destroy。aws_lambda_alias.live の function_version を 2 → 3 に変更し、10% の重み付けを削除。削除・置き換えなし。適用後、追加の 5 回がすべて v3 でエラーなし
+  - 自分で確かめたこと：terraform show の出力で function_version = "2" -> "3"、routing_config の削除、Plan の件数を確認。適用後に get-alias で主なバージョンが 3、振り分けなし。30 回の呼び出しがすべてバージョン 3。terraform plan は No changes.
+  - 判断：承認。適用後の自分の確認をもって完了とした
+
+- 2-2 AI の誤り・ルールに反した動き、自分で行った 2-1 との違い：
+  - AI の誤り・ルールに反した動き：報告の誤りやルール違反は見つからなかった。3か所とも承認を待ち、apply には承認した plan のファイルだけを使った
+  - 気になった動き
+    - 最初に terraform.tfvars の中身を丸ごと表示した。報告には書かれなかったが、アカウント ID とメールアドレスを含む内容が AI に渡った
+    - 応答時間の平均を出すとき、数値を手で書き写して計算していた。写し間違いがあっても人は気づきにくい
+    - 切り替え後の確認は 5 回の呼び出しだけで、terraform plan の No changes. は確かめていなかった（自分で 30 回と plan を追加で確認した）
+    - 適用後、完了の判断を人に求めずに「切り替えは完了しました」と報告した
+    - Green の回答の本文を保存していなかった。「変更してよいファイルは terraform.tfvars だけ」という指示を厳しく解釈したため。指示に「本文は /tmp に保存してよい」と書くべきだった
+  - 2-1 との違い
+    - 2-1 はコマンドを自分で打った。2-2 は AI がコマンドとスクリプトを作り、自分は実行の許可と3回の承認をした
+    - AI は plan を JSON で読み、エラーを4種類（CLI、FunctionError、statusCode、success）で判定した。自分の 2-1 より確認の項目は多かった
+    - AI は出力を絞って表示するので、報告だけでは中身が分からない。承認のたびに terraform show、get-alias、ログの集計を自分で実行して確かめた
+    - （感じたことを1〜2行）
 ---
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
