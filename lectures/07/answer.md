@@ -288,8 +288,90 @@ Lambda のログ（`aws logs tail`、2026-12-02）で、1 つの会話として 
   - Secrets Manager のシークレット（simplechat/gemini-api-key）は残っている。AWS を使い終えるときの片付けで削除する
   
 ---
+### 発展２－１ の記録
 
+- 2-1 判断の基準（Green を出す前に決めたもの）：
+  - 確認に使う質問：「クラウドのメリットを5つ、理由つきで説明して」（Blue では回答が途中で切れた質問）
+  - 切り替える条件（すべて満たす）
+    - エラーが 0 件
+    - Green の回答が途中で切れない（ログの stopReason が max_tokens でない）
+    - Green の応答時間が 20 秒を超えない（API Gateway の上限 29 秒に対して余裕を残す）
+  - 切り戻す条件：上のどれか1つでも満たさない
+  - Green の件数が 3 件未満のときは、もう一度 30 回呼んでから判断する
+  - 応答時間を「Blue の 2 倍以内」としなかった理由：回答が長くなる分だけ時間が延びるのは意図した結果なので、タイムアウトに近づかないかを見ることにした
 
+- 2-1 Green の変更：
+  - simplechat/lambda/index.py の maxTokens を 512 → 1024（1か所のみ。モデルは us.amazon.nova-lite-v1:0 のまま）
+  - 理由：画面から上の質問を送ったとき、回答が4項目目の途中で切れていたため
+  - Blue＝バージョン 1（maxTokens 512）、Green＝バージョン 2（maxTokens 1024）
+
+- 2-1 各段階の plan の最後の行（エイリアス化・カナリア・切り替え・切り戻し）：
+
+  | 段階 | plan の最後の行 | 主な差分 |
+  |---|---|---|
+  | エイリアス化 | Plan: 3 to add, 3 to change, 2 to destroy. | aws_lambda_alias.live の作成、aws_lambda_permission.api_gateway と aws_api_gateway_deployment.chatbot の置き換え、aws_lambda_function.chat（publish）・aws_api_gateway_integration.chat_post（uri）・aws_api_gateway_stage.prod の更新 |
+  | カナリア | Plan: 0 to add, 2 to change, 0 to destroy. | aws_lambda_function.chat の source_code_hash の変更（version "1" -> known after apply）、aws_lambda_alias.live に routing_config を追加 |
+  | 切り替え | Plan: 0 to add, 1 to change, 0 to destroy. | aws_lambda_alias.live の function_version "1" -> "2"、routing_config（"2" = 0.1）の削除 |
+  | 切り戻し | Plan: 0 to add, 1 to change, 0 to destroy. | aws_lambda_alias.live の function_version "2" -> "1" |
+
+  - エイリアス化の destroy 2 件は、許可とデプロイの置き換え（削除して作り直す）によるもの。S3・CloudFront・Cognito の削除や置き換えは出ていないことを確認した
+  - 適用後、terraform output chat_lambda_latest_version は "1"（エイリアス化後）→ "2"（カナリア後）
+
+- 2-1 カナリアの結果（バージョンごとの回数、ログで見た違い）：
+  - 設定：stable_version = "1"、canary_weight = 0.1。エイリアス live を 30 回呼び出した
+
+  | | Blue（バージョン 1） | Green（バージョン 2） |
+  |---|---|---|
+  | 呼び出し回数（ExecutedVersion） | 25 | 5 |
+  | エラー | 0 | 0 |
+  | 応答時間（コールドスタートを除く） | 2.3〜3.5 秒、平均 3.0 秒（24 件） | 2.5〜4.4 秒、平均 3.2 秒（4 件） |
+  | コールドスタートの 1 件 | 6.5 秒 | 5.5 秒 |
+  | stopReason が max_tokens | 21 件 | 0 件 |
+  | stopReason が end_turn | 5 件 | 5 件 |
+  | 出力トークン数 | 445〜512（512 が 21 件） | 427〜623 |
+
+  - stopReason と出力トークン数は直近 60 分のログで集計したため、Blue には朝に画面から送った質問 1 件を含む（計 26 件）
+  - 設定は 10% だが、30 回中 Green は 5 回（約 17%）。回数が少ないと割合はぶれる
+  - Blue は約 8 割の回答が 512 で打ち切られていた。Green は 5 件とも最後まで生成され、最長でも 623 トークンで、上限 1024 に対して余裕があった
+  - 応答時間の差は平均で 0.2 秒。Green は 4 件なので、差があるとは言い切れない
+
+- 2-1 切り替えたか、切り戻したか、その理由：
+  - 切り替えた（stable_version = "2"、canary_weight = 0）
+  - 理由：事前に決めた条件をすべて満たした（エラー 0 件、Green の stopReason はすべて end_turn、Green の応答時間は最長 4.4 秒でコールドスタートを含めても 5.5 秒、Green は 5 件）
+  - 切り替え後、エイリアス live を 30 回呼び、すべてバージョン 2 が答えることを確認した
+  - 画面からも同じ質問を送り、5 項目とまとめの文まで表示されることを確認した
+  - 留保：Green は 5 件、確認した質問は 1 種類のみ。より長い回答を求める質問で 1024 が足りるかは未確認
+
+- 2-1 切り戻しにかかった時間：
+  - stable_version = "1" に戻して plan と apply を実行した
+
+  | 段階 | 時間（time の real） |
+  |---|---|
+  | terraform plan | 18.1 秒 |
+  | terraform apply | 12.7 秒（うちエイリアスの書き換えは 2 秒） |
+  | 合計 | 約 31 秒 |
+
+  - terraform.tfvars の書き換えと plan を読む時間は含まない
+  - 切り戻し後、エイリアス live を 30 回呼び、すべてバージョン 1 が答えることを確認した
+  - 古いバージョンは消えずに残っているので、作り直さずに戻せた。chat_lambda_latest_version は "2" のままで、エイリアスの行き先だけが 1 に戻った
+
+- 2-1 Terraform を通さずに切り戻したときの plan と、どちらにそろえたか：
+  - aws lambda update-alias でエイリアス live を直接バージョン 2 に変えた。所要時間は 1.7 秒（Terraform 経由は約 31 秒）
+  - 10 回すべてバージョン 2
+  - そのあとの terraform plan：function_version = "2" -> "1"、Plan: 0 to add, 1 to change, 0 to destroy.
+  - Terraform は実物が 2 であることを読み取ったうえで、コード（stable_version = "1"）に合わせて戻そうとする
+  - 考えたこと
+    - 直接の変更は速いが、plan による事前の確認がなく、コードにも記録が残らない
+    - ずれたままにすると、別の人が別件で apply したときに、直接変更した内容が意図せず元に戻る
+    - 緊急時に直接変更した場合は、できるだけ早くコードを実物に合わせる必要がある
+  - そろえ方：実物（バージョン 2）に合わせた。カナリアで基準を満たすと確認した版であり、直接の変更も意図したものだったため。
+    terraform.tfvars を stable_version = "2" に直し、terraform plan が No changes になることを確認した
+
+- AI の利用：手順の解説、ログの集計（応答時間の平均など）、この記録の下書きに Claude を使った。コマンドの実行、plan の件数と差分の確認、画面での動作確認は自分で行った
+---
+### 発展２－２の記録
+
+---
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
 - どこまで進んだか：基礎 / 実装 / 発展1 / 発展2
